@@ -1,124 +1,264 @@
-var nwords = 5000;
+'use strict';
 
-function showAnswer(){
-  document.getElementById("answer").hidden = false;
-}
+const MIN_WORDS = 5000;
+const MAX_WORDS = 12000;
+const BLANK_COUNT = 6;
+const MAX_ARTICLE_ATTEMPTS = 25;
 
-function changePosition(e){
-  if (e.value !== ""){
-    if (e.nextElementSibling !== null){
-      e.nextElementSibling.focus();
+let wordListPromise = null;
+let nwords = MIN_WORDS;
+
+const elements = {};
+
+document.addEventListener('DOMContentLoaded', () => {
+  elements.wordCount = document.getElementById('nwords');
+  elements.newTest = document.getElementById('new-test');
+  elements.showAnswer = document.getElementById('show-answer');
+  elements.status = document.getElementById('status');
+  elements.question = document.getElementById('question');
+  elements.answer = document.getElementById('answer');
+  elements.source = document.getElementById('source');
+
+  elements.newTest.addEventListener('click', main);
+  elements.showAnswer.addEventListener('click', showAnswer);
+  elements.wordCount.addEventListener('change', changeNumber);
+
+  // Event delegation keeps generated blank inputs free of inline JavaScript.
+  elements.question.addEventListener('input', event => {
+    if (event.target.matches('input.blank') && event.target.value) {
+      const blanks = Array.from(elements.question.querySelectorAll('input.blank'));
+      const index = blanks.indexOf(event.target);
+      if (index >= 0 && index < blanks.length - 1) blanks[index + 1].focus();
     }
-  }
-  else {
-    e.previousElementSibling.focus();
-  }
-}
+  });
 
-function changeNumber(){
-  nwords = document.getElementById('nwords').value;
-  sliceWords = words.slice(0,nwords);
-}
-
-async function getPageID(){
-  let url = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts&list=random&exintro=1&explaintext=1&rnnamespace=0';
-  let res1 = await fetch(url);
-  let res2 = await res1.json();
-  let res3 = await res2.query.random[0].id;
-  return res3;
-}
-
-async function getParaph(pageId){
-  let url = 'https://en.wikipedia.org/w/api.php?action=query&format=json&origin=*&prop=extracts&exintro=1&explaintext=1&pageids='+pageId;
-  let res1 = await fetch(url);
-  let res2 = await res1.json();
-  let res3 = await res2.query.pages[pageId].extract;
-  res3 = res3.split(' ');
-  return res3;
-}
-
-async function getWiki(){
-  let url = 'enwiki.txt';
-  let res1 = await fetch(url);
-  let words = await res1.text();
-  words = words.split('\n');
-  words.shift();
-  return words;
-}
-
-function removingIndex(paraph, qwords){
-  let removingList = [];
-  let l1 = paraph.length;
-  for (i=0; i<l1; i++){
-    if (qwords.includes(paraph[i])){
-      removingList.push(i);
+  elements.question.addEventListener('keydown', event => {
+    if (event.target.matches('input.blank') &&
+        event.key === 'Backspace' &&
+        event.target.value === '') {
+      const blanks = Array.from(elements.question.querySelectorAll('input.blank'));
+      const index = blanks.indexOf(event.target);
+      if (index > 0) blanks[index - 1].focus();
     }
-  }
-  return removingList;
+  });
+
+  main();
+});
+
+function showAnswer() {
+  elements.answer.hidden = false;
 }
 
-function checkParaph(rlist){
-  if (rlist.length < 8){
-    return true;
-  } else {
-    return false;
-  }
+function changeNumber() {
+  const requested = Number.parseInt(elements.wordCount.value, 10);
+  nwords = Number.isFinite(requested)
+    ? Math.min(MAX_WORDS, Math.max(MIN_WORDS, requested))
+    : MIN_WORDS;
+  elements.wordCount.value = String(nwords);
 }
 
-function getRandom(arr, n) {
-  var result = new Array(n),
-      len = arr.length,
-      taken = new Array(len);
-  if (n > len)
-      throw new RangeError("getRandom: more elements taken than available");
-  while (n--) {
-      var x = Math.floor(Math.random() * len);
-      result[n] = arr[x in taken ? taken[x] : x];
-      taken[x] = --len in taken ? taken[len] : len;
+// Wikimedia REST API: redirects to a random article summary.
+async function getRandomPage() {
+  const url = 'https://en.wikipedia.org/api/rest_v1/page/random/summary';
+  const response = await fetch(url, {
+    method: 'GET',
+    headers: { Accept: 'application/json' }
+  });
+
+  if (!response.ok) {
+    throw new Error(`Wikipedia returned HTTP ${response.status}.`);
   }
-  return result;
+
+  const page = await response.json();
+
+  if (!page || typeof page.extract !== 'string' || !page.extract.trim()) {
+    throw new Error('Wikipedia returned an article without a usable text extract.');
+  }
+
+  if (page.type === 'disambiguation') {
+    throw new Error('Wikipedia returned a disambiguation page. Please try again.');
+  }
+
+  return {
+    title: page.title || 'Wikipedia article',
+    extract: page.extract.trim(),
+    url: page.content_urls?.desktop?.page || 'https://en.wikipedia.org/'
+  };
 }
 
-function replaceBlank(word){
-  let l = word.length;
-  let l2 = Math.ceil(word.length/2);
-  let l3 = l-l2;
-  let word2 = word.slice(0,l2);
-  for (i=0; i<l3; i++){
-    word2 += '<input type="text" maxlength="1" style="width: 10px; padding: 0; margin: 0;" onkeyup="changePosition(this)">';
+async function getWiki() {
+  if (!wordListPromise) {
+    wordListPromise = fetch('enwiki.txt')
+      .then(response => {
+        if (!response.ok) {
+          throw new Error(`Could not load enwiki.txt (HTTP ${response.status}).`);
+        }
+        return response.text();
+      })
+      .then(text => {
+        const lines = text
+          .split(/\r?\n/)
+          .map(line => line.trim())
+          .filter(Boolean);
+
+        // The original enwiki.txt format has a header on its first line.
+        if (lines.length > 0) lines.shift();
+
+        if (lines.length < MIN_WORDS) {
+          throw new Error(
+            `enwiki.txt contains only ${lines.length} usable entries after its header. ` +
+            `At least ${MIN_WORDS} are required.`
+          );
+        }
+        return lines;
+      })
+      .catch(error => {
+        wordListPromise = null; // Permit retry after a failed download.
+        throw error;
+      });
   }
-  return word2;
+
+  return wordListPromise;
 }
 
-function makeQuestion(paraph, rlist){
-  let q = paraph; // to change
-  // this part of code should be changed to work in a for loop
-  // just to remember when I add a for loop it goes to infinite with the loop of replaceBlank function
-  q[rlist[0]] = replaceBlank(paraph[rlist[0]]);
-  q[rlist[1]] = replaceBlank(paraph[rlist[1]]);
-  q[rlist[2]] = replaceBlank(paraph[rlist[2]]);
-  q[rlist[3]] = replaceBlank(paraph[rlist[3]]);
-  q[rlist[4]] = replaceBlank(paraph[rlist[4]]);
-  q[rlist[5]] = replaceBlank(paraph[rlist[5]]);
-  // up to here
-  return q;
+function normalizeWord(token) {
+  return token
+    .toLocaleLowerCase('en')
+    .replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, '');
 }
 
-////////////////////////////////////////////////////////////////////////////////////////////////////////////////
-async function main(){
-  document.getElementById("answer").hidden = true;
-  let pageid = await getPageID();
-  let paraph = await getParaph(pageid);
-  let words = await getWiki();
-  let qwords = words.slice(0, nwords);
-  let rlist = removingIndex(paraph, qwords);
-  while (checkParaph(rlist)){
-    pageid = await getPageID();
-    paraph = await getParaph(pageid);
-    rlist = removingIndex(paraph, qwords);
+function removingIndex(paragraph, vocabulary) {
+  const vocabularySet = new Set(vocabulary.map(normalizeWord).filter(Boolean));
+  const indexes = [];
+
+  paragraph.forEach((token, index) => {
+    const normalized = normalizeWord(token);
+    if (Array.from(normalized).length >= 2 && vocabularySet.has(normalized)) {
+      indexes.push(index);
+    }
+  });
+
+  return indexes;
+}
+
+function getRandom(array, count) {
+  if (count > array.length) {
+    throw new RangeError('There are not enough matching words to create this exercise.');
   }
-  document.getElementById('answer').innerHTML = paraph.join(' ');
-  rlist = getRandom(rlist, 6);
-  let q = makeQuestion(paraph, rlist);
-  document.getElementById('question').innerHTML = q.join(' ');
+
+  const shuffled = array.slice();
+  for (let i = 0; i < count; i++) {
+    const j = i + Math.floor(Math.random() * (shuffled.length - i));
+    [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+  }
+  return shuffled.slice(0, count);
+}
+
+function escapeHTML(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  })[character]);
+}
+
+function replaceBlank(token) {
+  const characters = Array.from(token);
+  const letterIndexes = [];
+
+  characters.forEach((character, index) => {
+    if (/\p{L}/u.test(character)) letterIndexes.push(index);
+  });
+
+  // Keep the first half of the letters visible and blank the rest.
+  const visibleCount = Math.ceil(letterIndexes.length / 2);
+  const hiddenIndexes = new Set(letterIndexes.slice(visibleCount));
+
+  return characters.map((character, index) => {
+    if (!hiddenIndexes.has(index)) return escapeHTML(character);
+    return '<input class="blank" type="text" maxlength="1" ' +
+      'aria-label="Missing letter" autocomplete="off" autocapitalize="off">';
+  }).join('');
+}
+
+function makeQuestion(paragraph, randomIndexes) {
+  // A new array is produced; the original paragraph remains unchanged.
+  const indexesToBlank = new Set(randomIndexes);
+
+  return paragraph.map((word, index) =>
+    indexesToBlank.has(index) ? replaceBlank(word) : escapeHTML(word)
+  );
+}
+
+async function main() {
+  elements.showAnswer.disabled = true;
+  elements.showAnswer.textContent = 'Show answer';
+  elements.answer.hidden = true;
+  elements.answer.textContent = '';
+  elements.source.replaceChildren();
+  elements.question.textContent = '';
+  elements.status.textContent = 'Loading a Wikipedia article…';
+  elements.newTest.disabled = true;
+
+  try {
+    changeNumber();
+
+    const vocabulary = await getWiki();
+    const questionWords = vocabulary.slice(0, nwords);
+
+    let page = null;
+    let paragraph = [];
+    let matchingIndexes = [];
+
+    for (let attempt = 1; attempt <= MAX_ARTICLE_ATTEMPTS; attempt++) {
+      elements.status.textContent =
+        `Finding a suitable article… (attempt ${attempt} of ${MAX_ARTICLE_ATTEMPTS})`;
+
+      try {
+        page = await getRandomPage();
+      } catch (error) {
+        // Retry unsuitable random pages, but don't hide network/API failures.
+        if (attempt === MAX_ARTICLE_ATTEMPTS) throw error;
+        continue;
+      }
+
+      paragraph = page.extract.split(/\s+/).filter(Boolean);
+      matchingIndexes = removingIndex(paragraph, questionWords);
+
+      if (matchingIndexes.length >= BLANK_COUNT) break;
+    }
+
+    if (matchingIndexes.length < BLANK_COUNT) {
+      throw new Error(
+        'Could not find an article with enough words from your vocabulary list. ' +
+        'Try increasing the vocabulary size or check enwiki.txt.'
+      );
+    }
+
+    const chosenIndexes = getRandom(matchingIndexes, BLANK_COUNT);
+
+    // Keep the answer as text, never interpret Wikipedia content as HTML.
+    elements.answer.textContent = paragraph.join(' ');
+    elements.question.innerHTML = makeQuestion(paragraph, chosenIndexes).join(' ');
+
+    const sourceLink = document.createElement('a');
+    sourceLink.href = page.url;
+    sourceLink.target = '_blank';
+    sourceLink.rel = 'noopener noreferrer';
+    sourceLink.textContent = `Source: ${page.title} (Wikipedia)`;
+    elements.source.appendChild(sourceLink);
+
+    elements.status.textContent = 'Complete the missing letters in the six words.';
+    elements.showAnswer.disabled = false;
+
+    const firstBlank = elements.question.querySelector('input.blank');
+    if (firstBlank) firstBlank.focus();
+  } catch (error) {
+    console.error(error);
+    elements.status.textContent = `Unable to create a test: ${error.message}`;
+  } finally {
+    elements.newTest.disabled = false;
+  }
 }
