@@ -1,48 +1,41 @@
-<!doctype html>
-<html lang="en">
+<!DOCTYPE html>
+<html lang="en" dir="ltr">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="description" content="Practice English vocabulary with Wikipedia fill-in-the-blank exercises.">
-  <title>Duolingo Fill in the Blanks</title>
-  <link rel="stylesheet" href="style.css">
-  <script src="main.js" defer></script>
+  <title>Duolingo Fill in The Blanks</title>
+  <style>
+  header{
+    background-color:#ffaa00;
+    color:white;
+    height: 100px;
+    text-align: center;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  body{
+    width: 90%;
+    text-align: justify;
+    margin-left: auto;
+    margin-right: auto;
+  }
+  input[type=text]{
+    color: #ffaa00;
+    font-weight: bold;
+  }
+  </style>
+  <script src="main.js"></script>
 </head>
-<body>
-  <header class="site-header">
-    <h1>Duolingo Fill in the Blanks</h1>
-    <p>Practice English vocabulary using random Wikipedia articles.</p>
+<body onload="main();">
+  <header>
+    <h1>Duolingo Fill in The Blanks</h1>
   </header>
-
-  <main class="page">
-    <section class="controls" aria-label="Test controls">
-      <label for="nwords">Number of words in your vocabulary list (minimum 5,000)</label>
-      <input
-        id="nwords"
-        type="number"
-        value="5000"
-        min="5000"
-        max="12000"
-        step="1000"
-      >
-      <div class="button-row">
-        <button id="new-test" type="button">New test</button>
-        <button id="show-answer" type="button" class="secondary" disabled>Show answer</button>
-      </div>
-      <p class="hint">The vocabulary list is loaded from <code>enwiki.txt</code> in this folder.</p>
-    </section>
-
-    <section class="exercise" aria-live="polite">
-      <h2>Your exercise</h2>
-      <p id="status" class="status">Preparing your first exercise…</p>
-      <p id="question" class="question"></p>
-      <p id="answer" class="answer" hidden></p>
-      <p id="source" class="source"></p>
-    </section>
-  </main>
-
-  <footer class="site-footer">
-    <p>Article text is provided by Wikipedia. See the source link after each exercise.</p>
-  </footer>
+  <br>
+    Enter number of words to be asked (at least 5000)
+    <input type="number" value="5000" required min="5000" max="12000" step="1000" id="nwords" onchange="changeNumber();"><br>
+    <button onclick="showAnswer()">Show Answer</button>
+    <button onclick="main();">New Test</button><br>
+    <p id="question"></p><br>
+    <p id="answer" hidden=true></p><br>
 </body>
 </html>
+
